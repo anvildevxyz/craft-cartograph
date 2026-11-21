@@ -111,7 +111,10 @@ final class MapPointField extends Field implements InputSchemaFieldInterface, Pr
 
     public static function icon(): string
     {
-        return 'globe';
+        // Not 'globe': Craft 6's icon set has no solid-weight globe.svg (only
+        // light/regular), and the CP now renders field-type icons at solid
+        // weight, so it 404s there. location-dot exists in all weights.
+        return 'location-dot';
     }
 
     /**
