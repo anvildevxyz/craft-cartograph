@@ -267,6 +267,26 @@ class CartographVariable
     }
 
     /**
+     * The Craft 6 replacement for reading `entry.distance` directly: Craft 6 removed the
+     * behavior-attachment mechanism that made that magic property work (see
+     * CARTOGRAPH_MIGRATION_PLAN.md, Finding #1), so there's no way to make it transparent
+     * anymore. On Craft 5 this also still works, by reading the same behavior-backed property.
+     */
+    public function distance(ElementInterface $element, string $as = ProximityService::ALIAS_DEFAULT): ?float
+    {
+        $has = method_exists($element, 'hasProperty') ? $element->hasProperty($as) : false;
+        if ($has) {
+            /** @var mixed $value */
+            $value = $element->$as;
+            if (is_numeric($value)) {
+                return (float) $value;
+            }
+        }
+
+        return Cartograph::getInstance()->proximity->distanceOf($element, $as);
+    }
+
+    /**
      * @param array{0: float, 1: float} $latLng
      * @param array{as?: string, orderByDistance?: bool} $opts
      */

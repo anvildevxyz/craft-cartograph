@@ -20,7 +20,9 @@ use craft\base\InputSchemaFieldInterface;
 use craft\base\PreviewableFieldInterface;
 use craft\helpers\Html;
 use craft\helpers\Json;
+use CraftCms\Cms\Element\Queries\Contracts\ElementQueryInterface as NativeElementQueryInterface;
 use GraphQL\Type\Definition\Type;
+use Illuminate\Database\Query\Builder;
 use yii\db\Schema;
 
 final class MapPointField extends Field implements InputSchemaFieldInterface, PreviewableFieldInterface
@@ -86,6 +88,25 @@ final class MapPointField extends Field implements InputSchemaFieldInterface, Pr
     public static function displayName(): string
     {
         return Craft::t('cartograph', 'Cartograph · Map Point');
+    }
+
+    /**
+     * Craft 6's native per-field query hook (declared on `FieldInterface`). Craft calls this
+     * automatically when this field's handle is used as a query param, e.g.
+     * `.myMapField(['lat'=>.., 'lng'=>.., 'radius'=>..])`. On Craft 5 this method is simply
+     * never called — that platform's proximity filtering still runs through
+     * `Cartograph::registerProximityHooks()`'s `EVENT_BEFORE_PREPARE` listener instead.
+     *
+     * @param array<int, self> $instances
+     */
+    public static function modifyQuery(Builder $query, array $instances, mixed $value, NativeElementQueryInterface $elementQuery): void
+    {
+        $field = $instances[0] ?? null;
+        if (!$field instanceof self) {
+            return;
+        }
+
+        Cartograph::getInstance()->proximity->applyToQueryCraft6($query, $elementQuery, $field->handle, $value);
     }
 
     public static function icon(): string
