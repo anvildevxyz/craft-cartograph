@@ -6,9 +6,9 @@ namespace anvildevxyz\cartograph\gql\types;
 
 final class GeoJsonPointType extends GeoJsonScalarBase
 {
-    public $name = 'GeoJSONPoint';
+    public string $name = 'GeoJSONPoint';
 
-    public $description = 'GeoJSON Point (RFC 7946) serialized as a JSON string: {"type":"Point","coordinates":[lng,lat]}.';
+    public ?string $description = 'GeoJSON Point (RFC 7946) serialized as a JSON string: {"type":"Point","coordinates":[lng,lat]}.';
 
     private static ?self $instance = null;
 
