@@ -296,6 +296,8 @@ class CartographVariable
             throw new \InvalidArgumentException('craft.cartograph.near requires an ElementQuery.');
         }
 
+        // Validate up front, same as before — a bad radius should fail right here, not
+        // wherever the query eventually runs.
         $proximity = Cartograph::getInstance()->proximity;
         $parsed = ProximityService::parseAndValidate(
             ProximityService::buildInput(
@@ -306,7 +308,20 @@ class CartographVariable
             ),
             $proximity->configuredMaxRadiusKm(),
         );
-        $proximity->applyToQuery($query, $fieldHandle, $parsed);
+
+        // Set it as the field's own query param instead of calling applyToQuery() directly.
+        // That used yii\db\Expression/andWhere/addSelect, which the Craft 6 query builder
+        // doesn't understand (confirmed: TypeError in applySelectParams() — see
+        // CARTOGRAPH_MIGRATION_PLAN.md, Finding #2). Going through the field handle routes
+        // to MapPointField::modifyQuery() on Craft 6 and applyPendingProximityArgs() on
+        // Craft 5 — both platforms' real code paths, instead of a third copy of the logic.
+        $query->{$fieldHandle}([
+            'lat' => $parsed['lat'],
+            'lng' => $parsed['lng'],
+            'radius' => $parsed['radius'],
+            'as' => $parsed['as'],
+            'orderByDistance' => $parsed['orderByDistance'],
+        ]);
 
         return $query;
     }
