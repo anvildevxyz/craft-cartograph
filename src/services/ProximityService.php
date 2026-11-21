@@ -200,9 +200,9 @@ final class ProximityService extends Component
         $query->whereRaw("{$latExpr} >= ?", [$bbox['latMin']]);
         $query->whereRaw("{$latExpr} <= ?", [$bbox['latMax']]);
 
-        $query->where(function (Builder $query) use ($bbox, $lngExpr): void {
+        $query->where(function(Builder $query) use ($bbox, $lngExpr): void {
             foreach ($bbox['lngRanges'] as [$min, $max]) {
-                $query->orWhere(function (Builder $query) use ($lngExpr, $min, $max): void {
+                $query->orWhere(function(Builder $query) use ($lngExpr, $min, $max): void {
                     $query->whereRaw("{$lngExpr} >= ?", [$min]);
                     $query->whereRaw("{$lngExpr} <= ?", [$max]);
                 });
