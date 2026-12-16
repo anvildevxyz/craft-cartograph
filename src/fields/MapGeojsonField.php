@@ -170,6 +170,24 @@ final class MapGeojsonField extends Field implements InputSchemaFieldInterface, 
         return $rules;
     }
 
+    /**
+     * Craft 6 only: the `defineRules()` limits as Laravel rules. The
+     * yii2-adapter does not run a legacy field's `defineRules()`.
+     *
+     * @return array<string, mixed>
+     */
+    public function getRules(): array
+    {
+        return array_merge(parent::getRules(), [
+            'maxFeatureCount' => ['integer', 'min:1', 'max:5000'],
+            'mapMaxZoom' => ['nullable', 'integer', 'min:0', 'max:22'],
+            'mapStyleUrl' => ['nullable', 'string', 'max:2048'],
+            'showPreviewMap' => ['boolean'],
+            'allowGeojsonUrlImport' => ['boolean'],
+            'urlImportMaxBytes' => ['integer', 'min:4096', 'max:' . (5 * 1024 * 1024)],
+        ]);
+    }
+
     protected function elementValueErrors(ElementInterface $element): array
     {
         $oid = spl_object_id($element);

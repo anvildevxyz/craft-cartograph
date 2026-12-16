@@ -74,6 +74,21 @@ final class MapPointField extends Field implements InputSchemaFieldInterface, Pr
         return $rules;
     }
 
+    /**
+     * Craft 6 only: the `defineRules()` limits as Laravel rules. The
+     * yii2-adapter does not run a legacy field's `defineRules()`.
+     *
+     * @return array<string, mixed>
+     */
+    public function getRules(): array
+    {
+        return array_merge(parent::getRules(), [
+            'mapMaxZoom' => ['nullable', 'integer', 'min:0', 'max:22'],
+            'showIndexMapThumbnail' => ['boolean'],
+            'mapStyleUrl' => ['nullable', 'string', 'max:2048'],
+        ]);
+    }
+
     public function getSettingsHtml(): ?string
     {
         return Craft::$app->getView()->renderTemplate('cartograph/map-point/field-settings', [
