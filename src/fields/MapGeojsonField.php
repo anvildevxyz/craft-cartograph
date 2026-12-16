@@ -26,6 +26,7 @@ use yii\db\Schema;
 final class MapGeojsonField extends Field implements InputSchemaFieldInterface, PreviewableFieldInterface
 {
     use EncodesGeoJsonGqlTrait;
+    use ValidatesElementValueTrait;
 
     protected static function gqlScalarType(): GeoJsonScalarBase
     {
@@ -169,43 +170,48 @@ final class MapGeojsonField extends Field implements InputSchemaFieldInterface, 
         return $rules;
     }
 
-    public function getElementValidationRules(): array
+    /**
+     * Craft 6 only: the `defineRules()` limits as Laravel rules. The
+     * yii2-adapter does not run a legacy field's `defineRules()`.
+     *
+     * @return array<string, mixed>
+     */
+    public function getRules(): array
     {
-        return [
-            [
-                function(ElementInterface $element): void {
-                    $oid = spl_object_id($element);
-                    $errKey = "field:{$this->handle}";
+        return array_merge(parent::getRules(), [
+            'maxFeatureCount' => ['integer', 'min:1', 'max:5000'],
+            'mapMaxZoom' => ['nullable', 'integer', 'min:0', 'max:22'],
+            'mapStyleUrl' => ['nullable', 'string', 'max:2048'],
+            'showPreviewMap' => ['boolean'],
+            'allowGeojsonUrlImport' => ['boolean'],
+            'urlImportMaxBytes' => ['integer', 'min:4096', 'max:' . (5 * 1024 * 1024)],
+        ]);
+    }
 
-                    if (\array_key_exists($oid, $this->rawFromRequest)) {
-                        $rawErrors = GeoJsonHelper::validationErrors($this->rawFromRequest[$oid], $this->maxFeatureCount);
-                        foreach ($rawErrors as $msg) {
-                            $element->addError($errKey, $msg);
-                        }
-                        if ($rawErrors !== []) {
-                            return;
-                        }
-                    }
+    protected function elementValueErrors(ElementInterface $element): array
+    {
+        $oid = spl_object_id($element);
 
-                    if (isset($this->invalidFromRequest[$oid])) {
-                        $element->addError(
-                            $errKey,
-                            Craft::t('cartograph', 'Invalid GeoJSON — must be parseable as a FeatureCollection (or a single Feature / geometry that can be wrapped) with at least one feature.'),
-                        );
-                        return;
-                    }
+        if (\array_key_exists($oid, $this->rawFromRequest)) {
+            $rawErrors = GeoJsonHelper::validationErrors($this->rawFromRequest[$oid], $this->maxFeatureCount);
+            if ($rawErrors !== []) {
+                return array_values($rawErrors);
+            }
+        }
 
-                    /** @var array<string, mixed>|null $value */
-                    $value = $element->getFieldValue($this->handle);
-                    if ($value === null) {
-                        return;
-                    }
-                    foreach (GeoJsonHelper::validationErrors($value, $this->maxFeatureCount) as $msg) {
-                        $element->addError($errKey, $msg);
-                    }
-                },
-            ],
-        ];
+        if (isset($this->invalidFromRequest[$oid])) {
+            return [
+                Craft::t('cartograph', 'Invalid GeoJSON — must be parseable as a FeatureCollection (or a single Feature / geometry that can be wrapped) with at least one feature.'),
+            ];
+        }
+
+        /** @var array<string, mixed>|null $value */
+        $value = $element->getFieldValue($this->handle);
+        if ($value === null) {
+            return [];
+        }
+
+        return array_values(GeoJsonHelper::validationErrors($value, $this->maxFeatureCount));
     }
 
     protected function searchKeywords(mixed $value, ElementInterface $element): string

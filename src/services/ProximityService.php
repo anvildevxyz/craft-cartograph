@@ -10,9 +10,13 @@ use anvildevxyz\cartograph\elements\behaviors\ProximityDistanceBehavior;
 use anvildevxyz\cartograph\fields\MapPointField;
 use anvildevxyz\cartograph\helpers\HaversineSql;
 use Craft;
+use craft\base\ElementInterface;
 use craft\db\Query;
 use craft\elements\db\ElementQuery;
 use craft\events\PopulateElementEvent;
+use CraftCms\Cms\Element\Queries\Contracts\ElementQueryInterface as NativeElementQueryInterface;
+use CraftCms\Cms\Element\Queries\Events\ElementHydrated;
+use Illuminate\Database\Query\Builder;
 use yii\base\Component;
 use yii\db\Expression;
 
@@ -26,6 +30,25 @@ final class ProximityService extends Component
 
     /** @var array<string, true>|null */
     private ?array $mapPointHandlesCache = null;
+
+    /**
+     * Craft 6 only. There are no element-query behaviors to stamp used aliases onto anymore
+     * (see CARTOGRAPH_MIGRATION_PLAN.md, Finding #1), so collisions are tracked per query object here instead.
+     *
+     * @var \WeakMap<object, array<string, string>>|null
+     */
+    private ?\WeakMap $craft6QueryAliases = null;
+
+    /**
+     * Craft 6 only. Replaces {@see ProximityDistanceBehavior}: distances captured off the
+     * raw row in {@see self::hydrateDistanceCraft6()}, keyed by the element they belong to.
+     *
+     * @var \WeakMap<ElementInterface, array<string, float>>|null
+     */
+    private ?\WeakMap $craft6Distances = null;
+
+    /** @var array<string, true> every alias ever used in this request, so hydration knows which row keys are ours */
+    private array $craft6KnownAliases = [];
 
     /**
      * @param array<string, mixed> $input
@@ -129,6 +152,112 @@ final class ProximityService extends Component
         if ($parsed['orderByDistance']) {
             $query->addOrderBy([new Expression($distanceExpr . ' ASC')]);
         }
+    }
+
+    /**
+     * Craft 6 native entry point, called from {@see MapPointField::modifyQuery()}.
+     *
+     * Craft calls this once per query when the field's handle is used as a query param
+     * (e.g. `.myMapField(['lat'=>.., 'lng'=>.., 'radius'=>..])` from Twig, or the matching
+     * GraphQL argument). `$query` is scoped to the WHERE group Craft already wrapped this
+     * call in, so bbox/radius conditions go there; `addSelect`/`orderBy` are query-wide
+     * concerns and go on `$elementQuery` directly.
+     */
+    public function applyToQueryCraft6(Builder $query, NativeElementQueryInterface $elementQuery, string $fieldHandle, mixed $value): void
+    {
+        if (!is_array($value) || !isset($value['lat'], $value['lng'], $value['radius'])) {
+            return;
+        }
+
+        $cap = $this->configuredMaxRadiusKm();
+        $parsed = self::parseAndValidate([
+            'near' => [$value['lat'], $value['lng']],
+            'radius' => $value['radius'],
+            'as' => $value['as'] ?? null,
+            'orderByDistance' => $value['orderByDistance'] ?? false,
+        ], $cap);
+        $alias = $parsed['as'];
+
+        $aliases = $this->craft6QueryAliases ??= new \WeakMap();
+        $used = $aliases[$elementQuery] ?? [];
+        if (isset($used[$alias])) {
+            throw new \InvalidArgumentException("Alias '{$alias}' already used on this query; pass a different `as`.");
+        }
+        $used[$alias] = $fieldHandle;
+        $aliases[$elementQuery] = $used;
+        $this->craft6KnownAliases[$alias] = true;
+
+        $field = $this->resolveField($fieldHandle);
+        $columnExpr = $this->resolveColumnExpr($field);
+        $driver = $this->resolveDriver();
+
+        [$latExpr, $lngExpr] = HaversineSql::buildExtractedCoords($driver, $columnExpr);
+        $distanceExpr = HaversineSql::buildDistanceExpression($latExpr, $lngExpr, $parsed['lat'], $parsed['lng']);
+        $bbox = HaversineSql::buildBboxConditions($parsed['lat'], $parsed['lng'], $parsed['radius']);
+
+        $elementQuery->selectRaw("{$distanceExpr} as {$alias}");
+
+        $query->whereRaw("{$latExpr} >= ?", [$bbox['latMin']]);
+        $query->whereRaw("{$latExpr} <= ?", [$bbox['latMax']]);
+
+        $query->where(function(Builder $query) use ($bbox, $lngExpr): void {
+            foreach ($bbox['lngRanges'] as [$min, $max]) {
+                $query->orWhere(function(Builder $query) use ($lngExpr, $min, $max): void {
+                    $query->whereRaw("{$lngExpr} >= ?", [$min]);
+                    $query->whereRaw("{$lngExpr} <= ?", [$max]);
+                });
+            }
+        });
+
+        $query->whereRaw("{$distanceExpr} <= ?", [$parsed['radius']]);
+
+        if ($parsed['orderByDistance']) {
+            $elementQuery->orderByRaw($distanceExpr . ' ASC');
+        }
+    }
+
+    /**
+     * Craft 6 only. Replaces {@see self::captureDistance()} + {@see self::hydrateDistance()}:
+     * both ran as separate before/after-populate events backed by a query behavior that no
+     * longer exists. Craft 6 fires {@see ElementHydrated} once per row, after the element
+     * object already exists, with the raw row (which still has the distance column(s) —
+     * nothing strips them, they're just not real properties) attached. Capture here instead.
+     */
+    public function hydrateDistanceCraft6(ElementHydrated $event): void
+    {
+        if ($this->craft6KnownAliases === []) {
+            return;
+        }
+
+        $captured = [];
+        foreach (array_keys($this->craft6KnownAliases) as $alias) {
+            if (array_key_exists($alias, $event->row) && is_numeric($event->row[$alias])) {
+                $captured[$alias] = (float) $event->row[$alias];
+            }
+        }
+
+        if ($captured === []) {
+            return;
+        }
+
+        $distances = $this->craft6Distances ??= new \WeakMap();
+        $distances[$event->element] = $captured;
+    }
+
+    /**
+     * Craft 6 only. {@see ProximityDistanceBehavior} made `$entry->distance` work through a
+     * Yii behavior's magic getter; Craft 6 dropped `attachBehavior()`/`getBehavior()` from
+     * `Component` entirely, so there's no way to make that transparent anymore. Callers
+     * (the GQL `distance` field resolver, `CartographVariable::distance()`) call this
+     * directly instead.
+     */
+    public function distanceOf(ElementInterface $element, string $as = self::ALIAS_DEFAULT): ?float
+    {
+        if ($this->craft6Distances === null) {
+            return null;
+        }
+
+        return $this->craft6Distances[$element][$as] ?? null;
     }
 
     public function applyPendingProximityArgs(ElementQuery $query): void

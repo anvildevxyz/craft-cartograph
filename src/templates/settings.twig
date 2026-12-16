@@ -8,17 +8,20 @@
 	id: 'defaultStyleUrl',
 	name: 'defaultStyleUrl',
 	value: settings.defaultStyleUrl,
+	errors: settings.getErrors('defaultStyleUrl'),
 	instructions: 'Example OpenFreeMap bright style: https://tiles.openfreemap.org/styles/bright'|t('cartograph'),
 }) }}
 
+{# Latitude and longitude are text inputs, not number inputs: Craft 6's
+   craft-input drops step 'any', so the browser accepts only whole steps. #}
 <div class="flex flex-nowrap">
 	{{ forms.textField({
 		label: 'Default longitude'|t('cartograph'),
 		id: 'defaultLng',
 		name: 'defaultLng',
 		value: settings.defaultLng,
-		type: 'number',
-		step: 'any',
+		inputmode: 'decimal',
+		errors: settings.getErrors('defaultLng'),
 	}) }}
 	&nbsp;
 	{{ forms.textField({
@@ -26,8 +29,8 @@
 		id: 'defaultLat',
 		name: 'defaultLat',
 		value: settings.defaultLat,
-		type: 'number',
-		step: 'any',
+		inputmode: 'decimal',
+		errors: settings.getErrors('defaultLat'),
 	}) }}
 </div>
 
@@ -36,6 +39,7 @@
 	id: 'defaultZoom',
 	name: 'defaultZoom',
 	value: settings.defaultZoom,
+	errors: settings.getErrors('defaultZoom'),
 	type: 'number',
 	min: 0,
 	max: 22,
@@ -50,6 +54,7 @@
 	id: 'maplibreSelfHostBase',
 	name: 'maplibreSelfHostBase',
 	value: settings.maplibreSelfHostBase,
+	errors: settings.getErrors('maplibreSelfHostBase'),
 	placeholder: '/cpresources/cartograph-maplibre',
 	instructions: 'Leave empty to load `maplibre-gl.{js,css}` from jsdelivr with pinned SRI. Set to a folder URL or absolute path that serves both files to bypass the CDN entirely (recommended for strict CSP / supply-chain). No trailing slash.'|t('cartograph'),
 }) }}

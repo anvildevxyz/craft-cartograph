@@ -25,7 +25,9 @@ use craft\services\Fields;
 use craft\services\UserPermissions;
 use craft\web\twig\variables\CraftVariable;
 use craft\web\View;
+use CraftCms\Cms\Element\Queries\Events\ElementHydrated;
 use GraphQL\Type\Definition\Type;
+use Illuminate\Support\Facades\Event as LaravelEvent;
 use yii\base\Event;
 
 /**
@@ -120,19 +122,33 @@ class Cartograph extends Plugin
 
     private function registerProximityHooks(): void
     {
-        Event::on(ElementQuery::class, ElementQuery::EVENT_BEFORE_POPULATE_ELEMENT, static function(PopulateElementEvent $event): void {
-            self::getInstance()->proximity->captureDistance($event);
-        });
+        // Craft 6 dropped EVENT_BEFORE_POPULATE_ELEMENT/EVENT_AFTER_POPULATE_ELEMENT/EVENT_BEFORE_PREPARE
+        // from ElementQuery entirely (no renamed equivalents) — see CARTOGRAPH_MIGRATION_PLAN.md, Finding #1.
+        // Detect which platform we're on rather than forking the whole plugin.
+        $isCraft5 = (new \ReflectionClass(ElementQuery::class))->hasConstant('EVENT_BEFORE_POPULATE_ELEMENT');
 
-        Event::on(ElementQuery::class, ElementQuery::EVENT_AFTER_POPULATE_ELEMENT, static function(PopulateElementEvent $event): void {
-            self::getInstance()->proximity->hydrateDistance($event);
-        });
+        if ($isCraft5) {
+            Event::on(ElementQuery::class, ElementQuery::EVENT_BEFORE_POPULATE_ELEMENT, static function(PopulateElementEvent $event): void {
+                self::getInstance()->proximity->captureDistance($event);
+            });
 
-        Event::on(ElementQuery::class, ElementQuery::EVENT_BEFORE_PREPARE, static function(Event $event): void {
-            /** @var ElementQuery $query */
-            $query = $event->sender;
-            self::getInstance()->proximity->applyPendingProximityArgs($query);
-        });
+            Event::on(ElementQuery::class, ElementQuery::EVENT_AFTER_POPULATE_ELEMENT, static function(PopulateElementEvent $event): void {
+                self::getInstance()->proximity->hydrateDistance($event);
+            });
+
+            Event::on(ElementQuery::class, ElementQuery::EVENT_BEFORE_PREPARE, static function(Event $event): void {
+                /** @var ElementQuery $query */
+                $query = $event->sender;
+                self::getInstance()->proximity->applyPendingProximityArgs($query);
+            });
+        } else {
+            // Craft 6: filtering/ordering now runs through MapPointField::modifyQuery(), Craft's
+            // native per-field query hook — no plugin-wide listener needed for that half anymore.
+            // Only the post-hydration distance capture still needs one, via the real Laravel event.
+            LaravelEvent::listen(ElementHydrated::class, static function(ElementHydrated $event): void {
+                self::getInstance()->proximity->hydrateDistanceCraft6($event);
+            });
+        }
 
         Event::on(TypeManager::class, TypeManager::EVENT_DEFINE_GQL_TYPE_FIELDS, static function(DefineGqlTypeFieldsEvent $event): void {
             if (!isset($event->fields['id']) || isset($event->fields['distance'])) {
@@ -146,8 +162,15 @@ class Cartograph extends Plugin
                     if (!is_object($source)) {
                         return null;
                     }
+                    // Craft 5: distance is exposed via ProximityDistanceBehavior's magic getter.
                     $has = method_exists($source, 'hasProperty') ? $source->hasProperty('distance') : isset($source->distance);
-                    return $has && is_numeric($source->distance) ? (float) $source->distance : null;
+                    if ($has && is_numeric($source->distance)) {
+                        return (float) $source->distance;
+                    }
+                    // Craft 6: no behaviors left — the service tracks it directly instead.
+                    return $source instanceof \craft\base\ElementInterface
+                        ? self::getInstance()->proximity->distanceOf($source)
+                        : null;
                 },
             ];
         });

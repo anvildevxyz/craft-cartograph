@@ -6,9 +6,9 @@ namespace anvildevxyz\cartograph\gql\types;
 
 final class GeoJsonFeatureCollectionType extends GeoJsonScalarBase
 {
-    public $name = 'GeoJSONFeatureCollection';
+    public string $name = 'GeoJSONFeatureCollection';
 
-    public $description = 'GeoJSON FeatureCollection (RFC 7946) serialized as a JSON string.';
+    public ?string $description = 'GeoJSON FeatureCollection (RFC 7946) serialized as a JSON string.';
 
     private static ?self $instance = null;
 

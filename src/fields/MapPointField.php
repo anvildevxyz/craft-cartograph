@@ -20,12 +20,15 @@ use craft\base\InputSchemaFieldInterface;
 use craft\base\PreviewableFieldInterface;
 use craft\helpers\Html;
 use craft\helpers\Json;
+use CraftCms\Cms\Element\Queries\Contracts\ElementQueryInterface as NativeElementQueryInterface;
 use GraphQL\Type\Definition\Type;
+use Illuminate\Database\Query\Builder;
 use yii\db\Schema;
 
 final class MapPointField extends Field implements InputSchemaFieldInterface, PreviewableFieldInterface
 {
     use EncodesGeoJsonGqlTrait;
+    use ValidatesElementValueTrait;
 
     protected static function gqlScalarType(): GeoJsonScalarBase
     {
@@ -71,6 +74,21 @@ final class MapPointField extends Field implements InputSchemaFieldInterface, Pr
         return $rules;
     }
 
+    /**
+     * Craft 6 only: the `defineRules()` limits as Laravel rules. The
+     * yii2-adapter does not run a legacy field's `defineRules()`.
+     *
+     * @return array<string, mixed>
+     */
+    public function getRules(): array
+    {
+        return array_merge(parent::getRules(), [
+            'mapMaxZoom' => ['nullable', 'integer', 'min:0', 'max:22'],
+            'showIndexMapThumbnail' => ['boolean'],
+            'mapStyleUrl' => ['nullable', 'string', 'max:2048'],
+        ]);
+    }
+
     public function getSettingsHtml(): ?string
     {
         return Craft::$app->getView()->renderTemplate('cartograph/map-point/field-settings', [
@@ -88,9 +106,31 @@ final class MapPointField extends Field implements InputSchemaFieldInterface, Pr
         return Craft::t('cartograph', 'Cartograph · Map Point');
     }
 
+    /**
+     * Craft 6's native per-field query hook (declared on `FieldInterface`). Craft calls this
+     * automatically when this field's handle is used as a query param, e.g.
+     * `.myMapField(['lat'=>.., 'lng'=>.., 'radius'=>..])`. On Craft 5 this method is simply
+     * never called — that platform's proximity filtering still runs through
+     * `Cartograph::registerProximityHooks()`'s `EVENT_BEFORE_PREPARE` listener instead.
+     *
+     * @param array<int, self> $instances
+     */
+    public static function modifyQuery(Builder $query, array $instances, mixed $value, NativeElementQueryInterface $elementQuery): void
+    {
+        $field = $instances[0] ?? null;
+        if (!$field instanceof self) {
+            return;
+        }
+
+        Cartograph::getInstance()->proximity->applyToQueryCraft6($query, $elementQuery, $field->handle, $value);
+    }
+
     public static function icon(): string
     {
-        return 'globe';
+        // Not 'globe': Craft 6's icon set has no solid-weight globe.svg (only
+        // light/regular), and the CP now renders field-type icons at solid
+        // weight, so it 404s there. location-dot exists in all weights.
+        return 'location-dot';
     }
 
     /**
@@ -179,19 +219,14 @@ final class MapPointField extends Field implements InputSchemaFieldInterface, Pr
         return $normalized;
     }
 
-    public function getElementValidationRules(): array
+    protected function elementValueErrors(ElementInterface $element): array
     {
+        if (!isset($this->invalidFromRequest[spl_object_id($element)])) {
+            return [];
+        }
+
         return [
-            [
-                function(ElementInterface $element): void {
-                    if (isset($this->invalidFromRequest[spl_object_id($element)])) {
-                        $element->addError(
-                            "field:{$this->handle}",
-                            Craft::t('cartograph', 'Invalid map point — coordinates must be a valid GeoJSON Point with longitude in [-180, 180] and latitude in [-90, 90].'),
-                        );
-                    }
-                },
-            ],
+            Craft::t('cartograph', 'Invalid map point — coordinates must be a valid GeoJSON Point with longitude in [-180, 180] and latitude in [-90, 90].'),
         ];
     }
 
