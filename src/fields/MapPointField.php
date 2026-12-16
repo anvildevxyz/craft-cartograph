@@ -28,6 +28,7 @@ use yii\db\Schema;
 final class MapPointField extends Field implements InputSchemaFieldInterface, PreviewableFieldInterface
 {
     use EncodesGeoJsonGqlTrait;
+    use ValidatesElementValueTrait;
 
     protected static function gqlScalarType(): GeoJsonScalarBase
     {
@@ -203,19 +204,14 @@ final class MapPointField extends Field implements InputSchemaFieldInterface, Pr
         return $normalized;
     }
 
-    public function getElementValidationRules(): array
+    protected function elementValueErrors(ElementInterface $element): array
     {
+        if (!isset($this->invalidFromRequest[spl_object_id($element)])) {
+            return [];
+        }
+
         return [
-            [
-                function(ElementInterface $element): void {
-                    if (isset($this->invalidFromRequest[spl_object_id($element)])) {
-                        $element->addError(
-                            "field:{$this->handle}",
-                            Craft::t('cartograph', 'Invalid map point — coordinates must be a valid GeoJSON Point with longitude in [-180, 180] and latitude in [-90, 90].'),
-                        );
-                    }
-                },
-            ],
+            Craft::t('cartograph', 'Invalid map point — coordinates must be a valid GeoJSON Point with longitude in [-180, 180] and latitude in [-90, 90].'),
         ];
     }
 
